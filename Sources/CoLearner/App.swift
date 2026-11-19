@@ -60,6 +60,15 @@ struct CoLearnerApp: App {
                     // The chat view is only back in the window after this update; focus it then.
                     DispatchQueue.main.async { model.chat.focusInput() }
                 }.keyboardShortcut("l", modifiers: .command)
+                // Voice input: the microphone button in the question box. Speech becomes text on this Mac.
+                if VoiceInput.isSupported {
+                    Button(model.voicePhase == .off ? "Start Voice Input" : "Stop Voice Input") {
+                        model.showPanel(.chat)
+                        DispatchQueue.main.async { model.chat.toggleVoice() }
+                    }
+                    .keyboardShortcut("d", modifiers: .command)
+                    .disabled(model.deck == nil)
+                }
                 Button("Search Chats…") {
                     model.showPanel(.chat)
                     DispatchQueue.main.async { model.chat.openSearch() }
@@ -209,6 +218,18 @@ struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
             }
+            if VoiceInput.isSupported {
+                Section {
+                    Picker("Language", selection: $model.voiceLanguage) {
+                        ForEach(model.voiceLanguageChoices) { Text($0.name).tag($0.id) }
+                    }
+                } header: {
+                    Text("Voice input")
+                } footer: {
+                    Text("Click the microphone in the question box (or press ⌘D) and ask out loud. Your speech is turned into text on this Mac; a language’s speech model is downloaded the first time you use it.")
+                        .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
             Section("Files") {
                 LabeledContent("Chats are saved in", value: AppPaths.chats.path)
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([AppPaths.chats]) }
@@ -217,5 +238,6 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 520)
         .padding(.vertical, 8)
+        .task { await model.loadVoiceLanguages() }
     }
 }

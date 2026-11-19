@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import AVFoundation
 import PDFKit
 import WebKit
 
@@ -8,12 +9,21 @@ import WebKit
 /// goto <heading text>, readtext <txt path>, click <link text>, menus <txt path>, menushot <menu> <png path>, back,
 /// next, slide <n>, zoom <factor>, size <w> <h>, tab <chat|walkthrough>, appearance <light|dark|system>, area <x0 y0 x1 y1>,
 /// chrome <on|off>, float <on|off>, chatjs <javascript>, ask <claude|codex|both> <question>, idle <most seconds>,
-/// film <png prefix> <seconds> <frames>, stop, close, quit. `shot` draws the window itself
-/// (web views by their own snapshots), so no screen-recording permission is involved.
+/// film <png prefix> <seconds> <frames>, voice <audio file | start | stop | cancel>, stop, close, quit. `shot` draws the
+/// window itself (web views by their own snapshots), so no screen-recording permission is involved. A scripted run never
+/// opens the microphone: voice input hears only the recording a `voice <audio file>` step names.
+/// Scripted runs have no microphone (nobody is there to allow it, or to talk).
+private final class NoMicrophone: VoiceAudioSource {
+    let usesMicrophone = false
+    func start(onBuffer: @escaping (AVAudioPCMBuffer) -> Void, onEnd: @escaping (String) -> Void) throws { throw VoiceError.noMicrophone }
+    func stop() {}
+}
+
 @MainActor
 enum DebugScript {
     static func start(_ model: AppModel) {
         guard let script = ProcessInfo.processInfo.environment["COLEARNER_SCRIPT"], !script.isEmpty else { return }
+        model.chat.voice.makeSource = { NoMicrophone() }
         let steps = script.components(separatedBy: ";").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { run(steps[...], model) }
     }
@@ -219,6 +229,19 @@ enum DebugScript {
         case "ask":
             let q = arg.split(separator: " ", maxSplits: 1).map(String.init)
             model.chat.send(text: q.count > 1 ? q[1] : "Explain what's on screen", display: nil, choice: q.first ?? "claude", useArea: true)
+            next()
+        case "voice":
+            // "voice <audio file>": from now on voice input hears this recording, played as if spoken (the microphone
+            // button, ⌘D or "voice start" starts it); "voice stop" keeps the words, "voice cancel" ends it at once.
+            switch arg {
+            case "start": model.chat.voice.start()
+            case "stop": model.chat.voice.stop()
+            case "cancel": model.chat.voice.cancel()
+            default:
+                let url = URL(fileURLWithPath: arg)
+                model.chat.voice.makeSource = { RecordingSource(url: url) }
+                log("voice input hears \(url.lastPathComponent) instead of the microphone: \(FileManager.default.fileExists(atPath: url.path) ? "found" : "NOT FOUND")")
+            }
             next()
         case "stop":
             model.chat.stopVisible()

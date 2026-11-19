@@ -40,6 +40,8 @@ final class ChatController: NSObject, WKNavigationDelegate {
     private var searchPending = false
     /// Signing Claude / ChatGPT in again from the chat (a login that expired).
     let signIn = SignIn()
+    /// Voice input: the microphone button in the question box (⌘D). The words are written into the box by the page.
+    let voice = VoiceInput()
     /// Last plan usage per assistant (kept across launches), shown in the Usage menu. Updated after every answer, when
     /// the menu bar opens (at most every 2 minutes) and with Refresh.
     private var usage: [Provider: PlanUsageEntry] = [:]
@@ -55,6 +57,15 @@ final class ChatController: NSObject, WKNavigationDelegate {
                 self.refreshUsage(force: true)
             }
         }
+        voice.onPhase = { [weak self] in
+            guard let self else { return }
+            self.pushVoice()
+            if self.model.voicePhase != self.voice.phase { self.model.voicePhase = self.voice.phase }
+        }
+        voice.onText = { [weak self] session, text in self?.js("voiceText", ["session": session, "text": text] as [String: Any]) }
+        voice.onLevel = { [weak self] level in self?.js("voiceLevel", level) }
+        voice.onNote = { [weak self] text, error in self?.note(text, error: error) }
+        voice.onMicrophoneDenied = { [weak self] in self?.microphoneDenied() }
         let config = WKWebViewConfiguration()
         config.userContentController.add(WeakScriptHandler(self), name: "cl")
         config.preferences.setValue(true, forKey: "developerExtrasEnabled")
@@ -248,6 +259,36 @@ final class ChatController: NSObject, WKNavigationDelegate {
         again()
     }
 
+    // MARK: voice input
+
+    /// The page's microphone button: whether this Mac can transcribe speech, and what it is doing now.
+    private func pushVoice() {
+        js("setVoice", ["supported": VoiceInput.isSupported, "phase": voice.phase.rawValue, "session": voice.session] as [String: Any])
+    }
+
+    /// ⌘D / Slides › Start Voice Input: the same as the microphone button (the chat box takes the words).
+    func toggleVoice() {
+        guard model.deck != nil else { NSSound.beep(); return }
+        if voice.phase == .off { focusInput() }
+        voice.toggle()
+    }
+
+    /// macOS refused the microphone earlier (it asks only once): the way to System Settings.
+    private func microphoneDenied() {
+        note(VoiceError.microphoneDenied.note)
+        let alert = NSAlert()
+        alert.messageText = "Co-learner isn’t allowed to use the microphone"
+        alert.informativeText = "Voice input needs it. Turn Co-learner on in System Settings › Privacy & Security › Microphone, then click the microphone again."
+        alert.addButton(withTitle: "Open System Settings")
+        alert.addButton(withTitle: "Cancel")
+        let done = { (r: NSApplication.ModalResponse) in
+            guard r == .alertFirstButtonReturn,
+                  let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") else { return }
+            NSWorkspace.shared.open(u)
+        }
+        if let w = webView.window { alert.beginSheetModal(for: w, completionHandler: done) } else { done(alert.runModal()) }
+    }
+
     func focusInput() {
         // A popped-out chat window has to become key to take typing.
         if NSApp.isActive, let w = webView.window, !w.isKeyWindow { w.makeKeyAndOrderFront(nil) }
@@ -329,6 +370,7 @@ final class ChatController: NSObject, WKNavigationDelegate {
         guard let d = model.deck else {
             area = nil
             dropQuote()
+            voice.cancel()   // the lecture page has no chat box to talk into
             js("setThread", ["hasDeck": false, "kind": "slides", "messages": [], "pages": [], "provider": model.provider, "history": [],
                              "area": NSNull(), "conversation": NSNull(), "images": imagesJS, "quote": NSNull(),
                              "processing": imagesInFlight] as [String: Any])
@@ -577,6 +619,8 @@ final class ChatController: NSObject, WKNavigationDelegate {
             pushConfig()
             loadUsage()
             pushSignIn()
+            voice.cancel()   // a reloaded page has lost where the words were going
+            pushVoice()
             refreshModels()
             if searchPending { searchPending = false; openSearch() }
         case "searchChats":
@@ -623,6 +667,15 @@ final class ChatController: NSObject, WKNavigationDelegate {
         case "signIn":
             guard let p = Provider(rawValue: body["provider"] as? String ?? "") else { return }
             startSignIn(p)
+        case "voice":
+            // The microphone button (start, stop), or typing and sending while it listens (cancel: the box is the
+            // student's again, nothing more is written into it).
+            switch body["action"] as? String {
+            case "start": if model.deck != nil { voice.start() }
+            case "stop": voice.stop()
+            case "cancel": voice.cancel()
+            default: break
+            }
         case "askAgain":
             askAgain(messageID: body["messageID"] as? String ?? "", useArea: body["useArea"] as? Bool ?? false,
                      imageIDs: body["imageIDs"] as? [String] ?? [], quoteID: body["quoteID"] as? String)
@@ -1293,6 +1346,7 @@ final class ChatController: NSObject, WKNavigationDelegate {
 
     /// On quit: keep what has streamed so far, mark it stopped, save, and end the CLIs right away.
     func stopAll() {
+        voice.cancel()
         askedWith.removeAll()   // nothing goes back into the chat box on the way out
         awaitingPage.removeAll()   // never started: marked stopped below with the rest
         // Stop the way the Stop button does (SIGINT), so Claude Code keeps the partial answer in its session;

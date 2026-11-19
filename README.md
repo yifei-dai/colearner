@@ -11,7 +11,7 @@ A native macOS app that puts your slides, a Claude and ChatGPT chat that knows w
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-111111?logo=apple&logoColor=white)
 ![SwiftUI + AppKit](https://img.shields.io/badge/Swift-SwiftUI%20%2B%20AppKit-F05138?logo=swift&logoColor=white)
 ![Version 0.2.1](https://img.shields.io/badge/version-0.2.1-3D5AFE)
-![185 tests](https://img.shields.io/badge/tests-185-2F9E44)
+![209 tests](https://img.shields.io/badge/tests-209-2F9E44)
 
 </div>
 
@@ -35,6 +35,7 @@ Reviewing a lecture used to mean the slides on an iPad, ChatGPT in one browser t
 - **One conversation per lecture.** The assistants get the deck's text up front and each slide's picture the first time it comes up. Every question says which slide you are on, and slides you mention ("compare with slide 3") go along with it.
 - **Explain** or **Visualize** in one click. A Visualize answer arrives as a live, interactive diagram inside the chat.
 - **Point at exactly what you mean:** drag a box over part of a slide, paste a screenshot with ⌘V, select a passage in your notes, or quote part of an earlier answer with **Reply**.
+- **Ask out loud.** Click the microphone in the question box (or press ⌘D) and talk: your words appear in the box as you say them, transcribed on your Mac, and Enter sends them.
 - **Claude, ChatGPT, or Both.** The two share the conversation, so each sees what the other said. Model and effort are picked per assistant.
 - Math renders with KaTeX, and "slide 7" in an answer is a link that takes you there.
 
@@ -91,7 +92,7 @@ Co-learner has no API keys and no server. It runs the Claude Code and Codex comm
 
 You need:
 
-- macOS 14 or later (developed and tested on macOS 27) and the Command Line Tools (`xcode-select --install`). Xcode itself is not needed.
+- macOS 14 or later (developed and tested on macOS 27; voice input needs macOS 26 or later) and the Command Line Tools (`xcode-select --install`). Xcode itself is not needed.
 - [Claude Code](https://github.com/anthropics/claude-code), the [Codex CLI](https://github.com/openai/codex), or both, installed and signed in.
 
 ```bash
@@ -110,6 +111,7 @@ This builds `Co-learner.app` and copies it to `~/Applications`. Open it, click *
 | Ask | Return (Shift-Return for a new line) |
 | Ask about part of a slide | ✂︎ Select area, ⌥-drag on the slide, or ⇧⌘A |
 | Ask about a screenshot | ⌘V in the chat, or drop picture files on it |
+| Ask out loud | the microphone in the question box, or ⌘D (again, or Esc, to stop) |
 | Ask about the notes | select text, then **Ask about this**, or ⇧⌘L |
 | Chat or Walkthrough tab | ⌘1, ⌘2 |
 | Pop out Chat or Walkthrough | ⌥⌘1, ⌥⌘2 |
@@ -124,10 +126,11 @@ The [user guide](docs/USER_GUIDE.md) covers everything else.
 - Claude runs with read-only tools (Read, Grep, Glob), no MCP servers and no settings or memory files, and can read only the open deck's folders and its study pages. Codex runs in a read-only sandbox with shell commands and web search off.
 - In a web tab, neither assistant gets any tools, and both are told that page text is reference material, not instructions.
 - The clipboard is read only when you paste, so macOS never asks for clipboard access.
+- Voice input turns speech into text on your Mac (Apple's on-device transcriber, macOS 26 or later). No sound leaves it, none is saved, and the microphone is on only while the button is lit and Co-learner is in front.
 
 ## Development
 
-- `swift run` starts a debug build. `scripts/test.sh` runs the 185 tests in 20 suites (two of them opt-in) without any network: fake CLI executables, temporary chats, generated PDFs and real WebKit pages.
+- `swift run` starts a debug build. `scripts/test.sh` runs the 209 tests in 24 suites (six of them opt-in) without any network: fake CLI executables, temporary chats, generated PDFs and real WebKit pages.
 - [Development notes](docs/DEVELOPMENT.md): how the app talks to each CLI, how the library finds study pages, building, testing, and a map of the source files.
 - [Changelog](docs/CHANGELOG.md): what changed in each version, from 0.1 on October 17, 2026.
 - The pictures above come from a debug build driven by `COLEARNER_SCRIPT` on a demo lecture written for it ([docs/demo](docs/demo)). The answers in them are real Claude answers.

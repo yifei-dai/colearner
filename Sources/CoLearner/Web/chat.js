@@ -6,6 +6,7 @@
   const log = $("#log");
   const input = $("#input");
   const sendBtn = $("#btn-send");
+  const voiceBtn = $("#btn-voice");
   const replyBtn = $("#reply-btn");
 
   // One click = the whole slide. The same buttons mean what else goes with the question, in this order: a selected
@@ -72,6 +73,17 @@
   // images/quote: what waits in the chat box for the next question ([{id, label, thumb}], {id, source, section?, text, kind}).
   let state = { hasDeck: false, kind: "slides", deckTitle: "", deckPath: "", page: 0, pageCount: 0, messages: [], pages: [], provider: "claude",
                 conversation: null, history: [], area: null, images: [], quote: null, processing: 0 };
+  // Voice input (see "voice input" below). voice: what the app is doing, {supported, phase: "off" | "starting" |
+  // "listening" | "finishing" (the last words settle), session}. dictation: where a session's words go in the box:
+  // value[start, start + len) is the transcript as last written (with the spaces that set it off from the text around
+  // it) and `end` where the cursor was left after it; null when nothing is being written (no session, or typing or
+  // sending took the box back: what the session reports after that is dropped). anchored: the newest session that
+  // got a place in the box.
+  // sendAfter: the session whose words Enter or Send is waiting for (asked as soon as they are settled).
+  let voice = { supported: false, phase: "off", session: 0 };
+  let dictation = null;
+  let anchored = 0;
+  let sendAfter = 0;
   let viewAll = false;   // "This slide" (default) or "All"
   function visible(m) { return viewAll || m.page == null || m.page === state.page; }
   // A web tab (state.kind "web"): pages instead of slides. Questions keep the page's number in the book; its title
@@ -205,6 +217,7 @@
     vi.textContent = quick("visualize").display;
     const ph = placeholder();
     if (input.placeholder !== ph) input.placeholder = ph;
+    renderVoice();
     const ab = $("#areabox");
     if (state.area) {
       $("#area-img").src = state.area.thumb;
@@ -227,6 +240,7 @@
     const q = quoted();
     const what = state.area ? "the selected area" : q ? (q.kind === "reply" ? "the quoted part" : "the passage")
       : n > 1 ? "the screenshots" : n ? "the screenshot" : isWeb() ? "this page" : "this slide";
+    if (voice.phase === "listening") return "Listening… ask about " + what + " out loud  (Enter to send)";
     return "Ask about " + what + "…  (Enter to send, Shift+Enter for a new line)";
   }
 
@@ -1136,16 +1150,28 @@
       revealPendingMessage();
     },
     insertText(t) {
+      endDictation();
       input.value = (input.value ? input.value + "\n" : "") + t;
       autoGrow();
       input.focus();
     },
+    setVoice,
+    voiceText,
+    voiceLevel,
   };
 
   // ---------- events ----------
   function send(text, action) {
     if (!state.hasDeck) return;
     if (busy()) return;
+    // Enter or Send while the microphone is on: the last words are still a guess (it trails the voice by about a
+    // second, without punctuation). Listening stops, and the question is asked once they are settled (setVoice).
+    if (!action && dictation && (voice.phase === "listening" || voice.phase === "finishing")) {
+      const waiting = sendAfter === dictation.session;   // a second, impatient Enter
+      sendAfter = dictation.session;
+      if (voice.phase === "listening" && !waiting) post({ type: "voice", action: "stop" });
+      return;
+    }
     // An empty box with an area, a quote or pictures waiting (or one still being prepared): Enter or Send asks to
     // explain them.
     if (!action && !text.trim() && (state.area || quoted() || pics().length || preparing())) action = "explain";
@@ -1159,6 +1185,10 @@
     }
     // The pictures and quote on screen now go with it.
     const quote = quoted();
+    // A quick button asks its own question: the microphone goes off, and what was said stays in the box (its last
+    // words still settle there). A microphone that hasn't heard anything yet just goes off.
+    if (action && dictation && voice.phase === "listening") post({ type: "voice", action: "stop" });
+    else if (voice.phase !== "finishing") endDictation();
     post({ type: "send", text: prompt, display: q ? q.display : null, provider: state.provider, useArea: !!state.area,
            imageIDs: pics().map((i) => i.id), quoteID: quote ? quote.id : null });
     if (!q) {
@@ -1206,6 +1236,8 @@
 
   input.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
+      // The first Esc stops the microphone (the words stay); the next one leaves the box.
+      if (voice.phase === "starting" || voice.phase === "listening") { e.preventDefault(); post({ type: "voice", action: "stop" }); return; }
       input.blur();
       return;
     }
@@ -1220,6 +1252,98 @@
   }
   input.addEventListener("input", autoGrow);
   for (const c of document.querySelectorAll(".chip[data-action]")) c.onclick = () => send("", c.dataset.action);
+
+  // ---------- voice input ----------
+  // The microphone button (or ⌘D) has the app listen and turn speech into text on this Mac. The app reports what it is
+  // doing (setVoice) and, while it listens, the whole transcript so far (voiceText), revised as the transcriber settles
+  // on the words; this page writes it into the question box.
+  // (voice, dictation and anchored are declared at the top, with the page's other state.)
+
+  function renderVoice() {
+    const on = voice.phase === "starting" || voice.phase === "listening";
+    voiceBtn.hidden = !voice.supported;
+    $("#inputwrap").classList.toggle("voice", !!voice.supported);
+    $("#inputwrap").classList.toggle("listening", voice.phase === "listening");
+    for (const c of ["starting", "listening", "finishing"]) voiceBtn.classList.toggle(c, voice.phase === c);
+    voiceBtn.disabled = !state.hasDeck;
+    voiceBtn.setAttribute("aria-pressed", on ? "true" : "false");
+    const title = voice.phase === "listening" ? "Listening: click to stop (⌘D or Esc). Enter sends the question."
+      : voice.phase === "starting" ? "Starting the microphone… (click to cancel)"
+      : voice.phase === "finishing" ? "Finishing the last words…"
+      : "Voice input: click and ask out loud (⌘D). Your speech becomes text on this Mac.";
+    if (voiceBtn.title !== title) voiceBtn.title = title;
+    if (voice.phase !== "listening") voiceBtn.style.removeProperty("--level");
+  }
+  function setVoice(v) {
+    const before = voice.phase;
+    voice = { supported: !!(v && v.supported), phase: v && typeof v.phase === "string" ? v.phase : "off",
+              session: v && Number.isInteger(v.session) ? v.session : 0 };
+    if ((voice.phase === "starting" || voice.phase === "listening") && voice.session > anchored) {
+      // A new session: its words go where the cursor is (in place of a selection), or at the end of the box.
+      anchored = voice.session;
+      const focused = document.activeElement === input;
+      const a = focused ? input.selectionStart : input.value.length, b = focused ? input.selectionEnd : input.value.length;
+      dictation = { session: voice.session, start: a, len: b - a, end: b, fresh: true };
+    }
+    if (voice.phase === "off") dictation = null;
+    renderVoice();
+    // The words Enter or Send waited for are settled: the question goes now, as it stands in the box.
+    if (voice.phase === "off" && sendAfter) {
+      const due = sendAfter === voice.session;
+      sendAfter = 0;
+      if (due) send(input.value);
+    }
+    if (voice.phase !== before) {
+      const ph = placeholder();
+      if (input.placeholder !== ph) input.placeholder = ph;
+      // Enter should send what was said: the box has the keys while it listens, and again once it has stopped unless
+      // something else took them meanwhile.
+      const free = !document.activeElement || document.activeElement === document.body || document.activeElement === voiceBtn;
+      if (state.hasDeck && !searchState.open && (voice.phase === "listening" || (voice.phase === "off" && before !== "off" && free)))
+        input.focus();
+    }
+  }
+  /// The transcript of a session so far, in place of what was written for it before. The cursor stays at its end
+  /// (or wherever else it was put); text before and after it is kept, set off by a space.
+  function voiceText(t) {
+    if (!dictation || !t || t.session !== dictation.session || typeof t.text !== "string") return;
+    const v = input.value, a = Math.min(dictation.start, v.length), b = Math.min(a + dictation.len, v.length);
+    // A selection the session started on is replaced by the first words, not by nothing.
+    const said = t.text.replace(/\s+/g, " ").trim();
+    if (dictation.fresh && !said) return;
+    const before = v.slice(0, a), after = v.slice(b);
+    const text = said ? (before && !/\s$/.test(before) ? " " : "") + said + (after && !/^\s/.test(after) ? " " : "") : "";
+    const ss = input.selectionStart, se = input.selectionEnd, grew = text.length - (b - a);
+    const moved = (p) => (p >= b ? p + grew : p > a ? Math.min(p, a + text.length) : p);
+    // A cursor left at the end of the words follows them (before the space that sets off what comes after); one put
+    // somewhere else stays with its text.
+    const follows = dictation.fresh || (ss === se && ss === dictation.end);
+    const end = a + text.length - (said && after && !/^\s/.test(after) ? 1 : 0);
+    input.value = before + text + after;
+    if (follows) input.setSelectionRange(end, end); else input.setSelectionRange(moved(ss), moved(se));
+    dictation = { session: dictation.session, start: a, len: text.length, end, fresh: false };
+    autoGrow();
+    if (follows && !after.trim()) input.scrollTop = input.scrollHeight;   // a long question: the newest words stay in view
+  }
+  function voiceLevel(x) {
+    if (voice.phase !== "listening") return;
+    const level = Math.max(0, Math.min(1, Number(x) || 0));
+    voiceBtn.style.setProperty("--level", level.toFixed(2));
+  }
+  /// The box is the student's again (typing, sending, text put in by the app): what is there stays, the microphone
+  /// goes off, and nothing more is written.
+  function endDictation() {
+    const live = voice.phase !== "off" || dictation;
+    dictation = null;
+    sendAfter = 0;   // typing after Enter: the question is being changed, so it isn't sent by itself
+    if (live && voice.phase !== "off") post({ type: "voice", action: "cancel" });
+  }
+  input.addEventListener("input", endDictation);   // only real typing fires it (not the words written above)
+  voiceBtn.addEventListener("mousedown", (e) => e.preventDefault());   // the cursor stays where the words will go
+  voiceBtn.onclick = () => {
+    if (!state.hasDeck || voice.phase === "finishing") return;
+    post({ type: "voice", action: voice.phase === "off" ? "start" : "stop" });
+  };
   $("#btn-area").onclick = () => post({ type: "selectArea" });
   $("#area-clear").onclick = () => post({ type: "clearArea" });
   $("#btn-attach").onclick = () => post({ type: "chooseImages" });

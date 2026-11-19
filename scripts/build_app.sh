@@ -80,6 +80,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.education</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSMicrophoneUsageDescription</key><string>Voice input: Co-learner listens while the microphone button in the question box is on and turns what you say into text on this Mac.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Voice input: what you say is turned into text for the question box, on this Mac.</string>
   <key>NSAppTransportSecurity</key>
   <dict><key>NSAllowsArbitraryLoadsInWebContent</key><true/></dict>
 </dict>

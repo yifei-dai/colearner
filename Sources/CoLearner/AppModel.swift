@@ -177,6 +177,23 @@ final class AppModel: ObservableObject {
     }
 
     lazy var chat = ChatController(model: self)
+
+    /// Voice input (the microphone in the question box): what it is doing, for the menu item's title.
+    @Published var voicePhase: VoicePhase = .off
+    /// The language it listens in ("" = automatic: the first of the Mac's languages it supports).
+    @Published var voiceLanguage: String = UserDefaults.standard.string(forKey: VoiceLanguages.defaultsKey) ?? "" {
+        didSet { UserDefaults.standard.set(voiceLanguage, forKey: VoiceLanguages.defaultsKey) }
+    }
+    /// The languages Settings offers (read when Settings opens); the saved one stays listed until then.
+    @Published var voiceLanguageChoices: [VoiceLanguages.Choice] = [VoiceLanguages.Choice(id: "", name: "Automatic")]
+    func loadVoiceLanguages() async {
+        var choices = await VoiceLanguages.available()
+        if choices.isEmpty { choices = [VoiceLanguages.Choice(id: "", name: "Automatic")] }
+        if !choices.contains(where: { $0.id == voiceLanguage }) {
+            choices.append(VoiceLanguages.Choice(id: voiceLanguage, name: VoiceLanguages.name(voiceLanguage)))
+        }
+        voiceLanguageChoices = choices
+    }
     lazy var walk: WalkthroughController = {
         let w = WalkthroughController()
         w.onTurn = { [weak self] d in self?.go(d) }
