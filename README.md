@@ -11,7 +11,7 @@ A native macOS app that puts your slides, a Claude and ChatGPT chat that knows w
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-111111?logo=apple&logoColor=white)
 ![SwiftUI + AppKit](https://img.shields.io/badge/Swift-SwiftUI%20%2B%20AppKit-F05138?logo=swift&logoColor=white)
 ![Version 0.2.1](https://img.shields.io/badge/version-0.2.1-3D5AFE)
-![209 tests](https://img.shields.io/badge/tests-209-2F9E44)
+![225 tests](https://img.shields.io/badge/tests-225-2F9E44)
 
 </div>
 

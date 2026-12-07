@@ -623,7 +623,6 @@
         box.onchange = () => post({ type: "setModelVisible", provider: p, model: m.id, visible: box.checked });
         row.appendChild(box);
         row.appendChild(el("span", "", m.label));
-        if (m.isNew) row.appendChild(el("span", "badge", "New"));
         popEl.appendChild(row);
       }
       const foot = el("div", "pop-foot");
@@ -647,7 +646,6 @@
       const b = el("button", "opt" + (m.id === c.model ? " on" : ""));
       b.appendChild(el("span", "check", m.id === c.model ? "✓" : ""));
       b.appendChild(el("span", "opt-name", m.label));
-      if (m.isNew) b.appendChild(el("span", "badge", "New"));
       b.onclick = () => post({ type: "setModel", provider: p, model: m.id });
       popEl.appendChild(b);
     }

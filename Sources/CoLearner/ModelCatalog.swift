@@ -2,7 +2,8 @@ import Foundation
 
 /// The models and effort levels offered in the chat's model menu. The lists come from the tools themselves
 /// (Claude Code's model aliases, Codex's model list), are cached, and refresh at every launch, so new models
-/// show up without an app update. Which models appear in the menu is the user's choice.
+/// show up without an app update. Which models appear in the menu is the user's choice; untouched, the ChatGPT menu
+/// shows the two newest series (OpenAI keeps listing older ones) and the Claude menu shows every model.
 @MainActor
 final class ModelCatalog {
     static let shared = ModelCatalog()
@@ -17,8 +18,9 @@ final class ModelCatalog {
     }
 
     private(set) var lists: [Provider: [Model]] = [:]
-    private var hidden: [Provider: Set<String>] = [:]
-    private var firstSeen: [Provider: [String: Double]] = [:]   // model id -> when this app first saw it (0 = from the start)
+    // The user's choices, kept only where they differ from what the menu shows by default.
+    private var hidden: [Provider: Set<String>] = [:]   // unticked models the menu would show
+    private var shown: [Provider: Set<String>] = [:]    // ticked models the menu would leave out
     private(set) var updated: [Provider: Double] = [:]
     private(set) var refreshing = false
     /// Called when a refresh starts and when it ends (the app re-checks the chosen models and redraws the menu).
@@ -26,12 +28,13 @@ final class ModelCatalog {
 
     private init() {
         let d = UserDefaults.standard
+        Self.adoptOldChoices(d)
         for p in Provider.allCases {
             if let data = d.data(forKey: "models.\(p.rawValue)"), let m = try? JSONDecoder().decode([Model].self, from: data), !m.isEmpty {
                 lists[p] = m
             }
-            hidden[p] = Set(d.stringArray(forKey: "models.\(p.rawValue).hidden") ?? [])
-            firstSeen[p] = (d.dictionary(forKey: "models.\(p.rawValue).firstSeen") as? [String: Double]) ?? [:]
+            hidden[p] = Set(d.stringArray(forKey: "models.\(p.rawValue).unticked") ?? [])
+            shown[p] = Set(d.stringArray(forKey: "models.\(p.rawValue).ticked") ?? [])
             updated[p] = d.double(forKey: "models.\(p.rawValue).at")
         }
         if lists[.claude] == nil { lists[.claude] = Self.fallbackClaude }
@@ -44,28 +47,72 @@ final class ModelCatalog {
     static func model(_ p: Provider, _ id: String) -> Model? { list(p).first { $0.id == id } }
     static func label(_ p: Provider, _ id: String) -> String { model(p, id)?.label ?? id }
 
-    func isHidden(_ p: Provider, _ id: String) -> Bool { hidden[p]?.contains(id) ?? false }
-    func visible(_ p: Provider) -> [Model] { (lists[p] ?? []).filter { !isHidden(p, $0.id) } }
-
-    /// "New" for a week after a model first appears (not for the models that were there on first launch).
-    func isNew(_ p: Provider, _ id: String) -> Bool {
-        guard let t = firstSeen[p]?[id], t > 0 else { return false }
-        return Date().timeIntervalSince1970 - t < 7 * 86_400
+    /// In the menu unless the user chose otherwise: every Claude model (each alias is its family's newest); for ChatGPT
+    /// the models of the two newest series, so GPT-6.2 and GPT-6.1 while those are the newest.
+    func shownByDefault(_ p: Provider, _ id: String) -> Bool {
+        p == .claude || Self.recentSeries((lists[p] ?? []).map(\.id)).contains(id)
     }
+    func isHidden(_ p: Provider, _ id: String) -> Bool {
+        Self.isHidden(id, shown: shown[p] ?? [], hidden: hidden[p] ?? [], shownByDefault: shownByDefault(p, id))
+    }
+    /// Unticked by the user (not merely left out by default).
+    func isUnticked(_ p: Provider, _ id: String) -> Bool { hidden[p]?.contains(id) ?? false }
+    func visible(_ p: Provider) -> [Model] { (lists[p] ?? []).filter { !isHidden(p, $0.id) } }
 
     /// Show or hide a model in the menu. At least one model always stays visible.
     @discardableResult
     func setHidden(_ p: Provider, _ id: String, _ hide: Bool) -> Bool {
-        var h = hidden[p] ?? []
-        if hide {
-            guard visible(p).contains(where: { $0.id != id }) else { return false }
-            h.insert(id)
-        } else {
-            h.remove(id)
-        }
-        hidden[p] = h
-        UserDefaults.standard.set(Array(h).sorted(), forKey: "models.\(p.rawValue).hidden")
+        if hide { guard visible(p).contains(where: { $0.id != id }) else { return false } }
+        let c = Self.choices(shown: shown[p] ?? [], hidden: hidden[p] ?? [], id: id, hide: hide, shownByDefault: shownByDefault(p, id))
+        shown[p] = c.shown
+        hidden[p] = c.hidden
+        UserDefaults.standard.set(Array(c.hidden).sorted(), forKey: "models.\(p.rawValue).unticked")
+        UserDefaults.standard.set(Array(c.shown).sorted(), forKey: "models.\(p.rawValue).ticked")
         return true
+    }
+
+    // MARK: what the menu shows by default
+
+    /// "gpt-6.2-sol" -> [6, 2], "gpt-6-astra" -> [6, 0]; nil for a name that isn't "gpt-<number>…".
+    nonisolated static func series(_ id: String) -> [Int]? {
+        guard let r = id.range(of: #"^gpt-\d+(\.\d+)?"#, options: [.regularExpression, .caseInsensitive]) else { return nil }
+        let n = id[r].dropFirst(4).split(separator: ".").compactMap { Int($0) }
+        return n.count == 1 ? [n[0], 0] : n
+    }
+
+    /// The models of the `keep` newest series among these, plus any whose name has no series (nothing is hidden that
+    /// the app can't place).
+    nonisolated static func recentSeries(_ ids: [String], keep: Int = 2) -> Set<String> {
+        let all = Set(ids.compactMap(series)).sorted { $1.lexicographicallyPrecedes($0) }
+        let newest = Set(all.prefix(keep))
+        return Set(ids.filter { series($0).map(newest.contains) ?? true })
+    }
+
+    nonisolated static func isHidden(_ id: String, shown: Set<String>, hidden: Set<String>, shownByDefault: Bool) -> Bool {
+        hidden.contains(id) || (!shown.contains(id) && !shownByDefault)
+    }
+
+    /// The user's choices after ticking or unticking one model. A choice that matches the default is not kept, so that
+    /// model goes on following the default (a series that is no longer one of the two newest leaves the menu).
+    nonisolated static func choices(shown: Set<String>, hidden: Set<String>, id: String, hide: Bool,
+                                    shownByDefault: Bool) -> (shown: Set<String>, hidden: Set<String>) {
+        var s = shown, h = hidden
+        s.remove(id)
+        h.remove(id)
+        if hide && shownByDefault { h.insert(id) }
+        if !hide && !shownByDefault { s.insert(id) }
+        return (s, h)
+    }
+
+    /// Choices saved before 2026-12-07 ("models.<assistant>.hidden", when both menus showed every model not unticked).
+    /// Claude's carry over. ChatGPT's are dropped: that menu now starts from the two newest series, and a list made for
+    /// the old default would keep hiding the series before the newest. Nothing is written where there is nothing old.
+    nonisolated static func adoptOldChoices(_ d: UserDefaults) {
+        if let old = d.stringArray(forKey: "models.claude.hidden") {
+            if d.object(forKey: "models.claude.unticked") == nil { d.set(old, forKey: "models.claude.unticked") }
+            d.removeObject(forKey: "models.claude.hidden")
+        }
+        if d.object(forKey: "models.codex.hidden") != nil { d.removeObject(forKey: "models.codex.hidden") }
     }
 
     // MARK: refresh
@@ -101,21 +148,11 @@ final class ModelCatalog {
     private func apply(_ p: Provider, _ models: [Model]) -> Bool {
         guard !models.isEmpty else { return false }
         let now = Date().timeIntervalSince1970
-        let firstRun = (updated[p] ?? 0) == 0
-        var seen = firstSeen[p] ?? [:]
-        let oldLabels = Dictionary((lists[p] ?? []).map { ($0.id, $0.label) }, uniquingKeysWith: { a, _ in a })
-        for m in models {
-            if seen[m.id] == nil { seen[m.id] = firstRun ? 0 : now }
-            // "opus" stays "opus" when Opus 5.5 becomes Opus 6: the new name is what's new.
-            else if !firstRun, let old = oldLabels[m.id], old != m.label { seen[m.id] = now }
-        }
-        firstSeen[p] = seen
         updated[p] = now
         let changed = lists[p] != models
         lists[p] = models
         let d = UserDefaults.standard
         if let data = try? JSONEncoder().encode(models) { d.set(data, forKey: "models.\(p.rawValue)") }
-        d.set(seen, forKey: "models.\(p.rawValue).firstSeen")
         d.set(now, forKey: "models.\(p.rawValue).at")
         return changed
     }

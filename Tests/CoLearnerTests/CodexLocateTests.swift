@@ -93,6 +93,8 @@ struct CodexLocateTests {
         let models = ModelCatalog.fetchCodex(found.url)
         print("LIVE models:", models.map { "\($0.label) [\($0.efforts.joined(separator: " "))]" }.joined(separator: " | "))
         #expect(!models.isEmpty)
+        let menu = ModelCatalog.recentSeries(models.map(\.id))
+        print("LIVE menu by default:", models.filter { menu.contains($0.id) }.map(\.label).joined(separator: " | "))
         // The Usage menu asks the same copy for the plan's limits.
         let usage = UsageFetcher.codex(bin: found.url, env: ToolLocator.environment(addingDirsOf: [found.url]))
         print("LIVE usage:", usage.windows.map { "\($0.label) \(Int($0.percent))%" }.joined(separator: ", "), usage.error ?? "")

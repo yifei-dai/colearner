@@ -95,7 +95,7 @@ final class ChatController: NSObject, WKNavigationDelegate {
             let models = ModelCatalog.list(p)
             let m = ModelCatalog.model(p, id) ?? models.first
             return [
-                "models": models.map { ["id": $0.id, "label": $0.label, "hidden": cat.isHidden(p, $0.id), "isNew": cat.isNew(p, $0.id)] },
+                "models": models.map { ["id": $0.id, "label": $0.label, "hidden": cat.isHidden(p, $0.id)] },
                 "model": id,
                 "efforts": (m?.effortInfo ?? []).map { ["id": $0.id, "label": $0.label] },
                 "effort": effort,
@@ -122,7 +122,8 @@ final class ChatController: NSObject, WKNavigationDelegate {
         js("customizeButtons", NSNull())
     }
 
-    /// Fresh model lists from both tools (also run at every launch). New models appear in the menu by themselves.
+    /// Fresh model lists from both tools (also run at every launch). New models appear in the menu by themselves
+    /// (for ChatGPT, those of the two newest series).
     func refreshModels() {
         let cat = ModelCatalog.shared
         cat.onChange = { [weak self] in

@@ -253,7 +253,8 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// The chosen models must exist and be shown in the menu; otherwise take the first one shown.
+    /// The chosen models must exist and not be unticked in the menu; otherwise take the first one shown. (A model
+    /// in use that the menu merely leaves out by default, one of an older ChatGPT series, stays in use and listed.)
     /// Runs at launch and whenever the model lists refresh (a model can disappear or be hidden).
     func ensureModelChoices() {
         let cat = ModelCatalog.shared
@@ -261,9 +262,9 @@ final class AppModel: ObservableObject {
         for p in Provider.allCases where cat.visible(p).isEmpty {
             if let f = ModelCatalog.list(p).first { cat.setHidden(p, f.id, false) }
         }
-        if ModelCatalog.model(.claude, claudeModel) == nil || cat.isHidden(.claude, claudeModel),
+        if ModelCatalog.model(.claude, claudeModel) == nil || cat.isUnticked(.claude, claudeModel),
            let first = cat.visible(.claude).first { claudeModel = first.id }
-        if ModelCatalog.model(.codex, codexModel) == nil || cat.isHidden(.codex, codexModel),
+        if ModelCatalog.model(.codex, codexModel) == nil || cat.isUnticked(.codex, codexModel),
            let first = cat.visible(.codex).first { codexModel = first.id }
         if let m = ModelCatalog.model(.claude, claudeModel), !m.efforts.contains(claudeEffort) { claudeEffort = m.defaultEffort }
         if let m = ModelCatalog.model(.codex, codexModel), !m.efforts.contains(codexEffort) { codexEffort = m.defaultEffort }
