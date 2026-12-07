@@ -73,37 +73,86 @@ private func humanError(_ s: String) -> String {
 final class CodexBackend: Backend {
     nonisolated static let defaultModel = "gpt-6-astra"
 
-    nonisolated static func locate() -> URL? {
+    /// A Codex on this Mac: where it is, and its version as numbers (for comparing) and as `--version` prints it.
+    struct Found: Equatable { var url: URL; var version: [Int]; var text: String }
+
+    nonisolated static func locate() -> URL? { located()?.url }
+
+    /// The newest Codex on this Mac that runs without node. OpenAI's model list depends on the client's version (an
+    /// older Codex is not told about newer models, and can't run them), so the newest copy wins wherever it is: the
+    /// one the ChatGPT desktop app keeps up to date, the npm package under any nvm node version, or Homebrew's.
+    nonisolated static func located() -> Found? {
         let fm = FileManager.default
         if let saved = UserDefaults.standard.string(forKey: "toolPath.codex"), fm.isExecutableFile(atPath: saved) {
-            return URL(fileURLWithPath: saved)
+            let u = URL(fileURLWithPath: saved)
+            return found(u) ?? Found(url: u, version: [0], text: "")
         }
-        // The native binary inside the npm package needs no node on PATH. Pick the newest copy.
-        let nvm = fm.homeDirectoryForCurrentUser.appendingPathComponent(".nvm/versions/node")
-        var best: (URL, [Int])?
-        for v in (try? fm.contentsOfDirectory(atPath: nvm.path)) ?? [] {
-            let u = nvm.appendingPathComponent(v)
-                .appendingPathComponent("lib/node_modules/@openai/codex/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex")
-            guard fm.isExecutableFile(atPath: u.path), let ver = version(of: u) else { continue }
-            if best == nil || ver.lexicographicallyPrecedes(best!.1) == false { best = (u, ver) }
-        }
-        if let best { return best.0 }
-        for p in ["/opt/homebrew/bin/codex", "/usr/local/bin/codex"] where fm.isExecutableFile(atPath: p) {
-            return URL(fileURLWithPath: p)
-        }
+        let home = fm.homeDirectoryForCurrentUser
+        let nodes = (try? fm.contentsOfDirectory(atPath: home.appendingPathComponent(".nvm/versions/node").path)) ?? []
+        if let best = newest(at: installPaths(home: home, nodeVersions: nodes)) { return best }
         if let p = ToolLocator.shellWhich("codex") {
-            let real = URL(fileURLWithPath: p).resolvingSymlinksInPath()
+            var u = URL(fileURLWithPath: p)
+            let real = u.resolvingSymlinksInPath()
             if real.lastPathComponent == "codex.js" {
+                // The native binary inside the npm package needs no node on PATH.
                 let native = real.deletingLastPathComponent().deletingLastPathComponent()
                     .appendingPathComponent("node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex")
-                if fm.isExecutableFile(atPath: native.path) { return native }
+                if fm.isExecutableFile(atPath: native.path) { u = native }
             }
-            return URL(fileURLWithPath: p)
+            return found(u) ?? Found(url: u, version: [0], text: "")
         }
         return nil
     }
 
-    nonisolated private static func version(of u: URL) -> [Int]? {
+    /// Where a Codex that needs no node can be installed (not all of them exist on a given Mac).
+    nonisolated static func installPaths(home: URL, nodeVersions: [String]) -> [URL] {
+        var paths: [URL] = []
+        // The copy inside the ChatGPT desktop app, which updates itself.
+        for apps in [URL(fileURLWithPath: "/Applications"), home.appendingPathComponent("Applications")] {
+            paths.append(apps.appendingPathComponent("ChatGPT.app/Contents/Resources/codex-cli/bin/codex"))
+        }
+        // The native binary inside the npm package (npm i -g @openai/codex), under each nvm node version.
+        for v in nodeVersions.sorted() {
+            paths.append(home.appendingPathComponent(".nvm/versions/node").appendingPathComponent(v)
+                .appendingPathComponent("lib/node_modules/@openai/codex/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex"))
+        }
+        paths += ["/opt/homebrew/bin/codex", "/usr/local/bin/codex"].map { URL(fileURLWithPath: $0) }
+        return paths
+    }
+
+    /// The newest Codex among these paths: each one that exists is asked for its version (one that doesn't answer with
+    /// a version is left out).
+    nonisolated static func newest(at paths: [URL]) -> Found? {
+        newest(paths.filter { FileManager.default.isExecutableFile(atPath: $0.path) }.compactMap(found))
+    }
+
+    /// The newest of several copies; of two with the same version, the one listed first.
+    nonisolated static func newest(_ found: [Found]) -> Found? {
+        var best: Found?
+        for f in found where best == nil || best!.version.lexicographicallyPrecedes(f.version) { best = f }
+        return best
+    }
+
+    /// "codex-cli 0.174.0-alpha.17" -> ("0.174.0-alpha.17", [0, 174, 0, 0, 0, 17]): the three numbers, then 1 for a
+    /// release or 0 for a pre-release followed by its kind (alpha 0, beta 1, rc 2) and numbers, so that
+    /// 0.174.0-alpha.17 < 0.174.0-alpha.18 < 0.174.0-beta.1 < 0.174.0 < 0.174.1-alpha.1.
+    nonisolated static func parseVersion(_ printed: String) -> (text: String, numbers: [Int])? {
+        guard let r = printed.range(of: #"\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?"#, options: .regularExpression) else { return nil }
+        let text = String(printed[r])
+        let halves = text.split(separator: "-", maxSplits: 1).map(String.init)
+        var numbers = halves[0].split(separator: ".").compactMap { Int($0) }
+        if halves.count == 1 {
+            numbers.append(1)
+        } else {
+            numbers.append(0)
+            for part in halves[1].split(separator: ".") {
+                numbers.append(Int(part) ?? ["alpha": 0, "beta": 1, "rc": 2][part.lowercased()] ?? 0)
+            }
+        }
+        return (text, numbers)
+    }
+
+    nonisolated private static func found(_ u: URL) -> Found? {
         let p = Process()
         p.executableURL = u
         p.arguments = ["--version"]
@@ -112,10 +161,11 @@ final class CodexBackend: Backend {
         p.standardError = FileHandle.nullDevice
         p.standardInput = FileHandle.nullDevice
         do { try p.run() } catch { return nil }
-        p.waitUntilExit()
+        let deadline = Date().addingTimeInterval(8)
+        while p.isRunning && Date() < deadline { usleep(30_000) }
+        if p.isRunning { p.terminate(); return nil }
         let s = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        guard let r = s.range(of: #"\d+\.\d+\.\d+"#, options: .regularExpression) else { return nil }
-        return s[r].split(separator: ".").compactMap { Int($0) }
+        return parseVersion(s).map { Found(url: u, version: $0.numbers, text: $0.text) }
     }
 
     static func withHint(_ e: String) -> String {
@@ -126,6 +176,7 @@ final class CodexBackend: Backend {
     }
 
     private var cached: URL??
+    private var foundVersion: String?
     private let workDirectory: URL?
     private let readUsage: (String?) -> [UsageWindow]
 
@@ -137,24 +188,38 @@ final class CodexBackend: Backend {
             cached = .some(binary)
             return
         }
+        // Finding the binary runs `--version` on each copy; do it in the background at launch.
         DispatchQueue.global(qos: .utility).async {
-            let u = Self.locate()
-            DispatchQueue.main.async { MainActor.assumeIsolated { if self.cached == nil { self.cached = .some(u) } } }
+            let f = Self.located()
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { if self.cached == nil { self.cached = .some(f?.url); self.foundVersion = f?.text } }
+            }
         }
     }
     /// Without probing: nil = not known yet (the launch-time lookup is still running).
     var knownBinary: URL?? { cached }
 
     var binary: URL? {
+        // A copy can go away while the app runs (the ChatGPT app removed, an npm package uninstalled): look again.
+        if let c = cached, let u = c, !FileManager.default.isExecutableFile(atPath: u.path) { cached = nil }
         if let c = cached { return c }
-        let u = Self.locate()
-        cached = .some(u)
-        return u
+        let f = Self.located()
+        cached = .some(f?.url)
+        foundVersion = f?.text
+        return f?.url
+    }
+
+    /// For Settings: which Codex the app runs. Never probes on the main thread.
+    var versionString: String {
+        guard let c = cached else { return "checking…" }
+        guard let u = c else { return "not found" }
+        let v = foundVersion ?? ""
+        return u.path.contains("/ChatGPT.app/") ? (v.isEmpty ? "the ChatGPT app’s copy" : v + " (the ChatGPT app’s copy)") : (v.isEmpty ? u.path : v)
     }
 
     func start(_ req: BackendRequest, onEvent: @escaping @MainActor (BackendEvent) -> Void) -> RunHandle? {
         guard let bin = binary else {
-            onEvent(.failed("Codex CLI not found. Install it (npm i -g @openai/codex), run `codex login` in Terminal, then restart Co-learner."))
+            onEvent(.failed("Codex not found. Install the ChatGPT desktop app or the Codex CLI (npm i -g @openai/codex), sign in, then restart Co-learner."))
             return nil
         }
         let work = workDirectory ?? AppPaths.support.appendingPathComponent("codex-work", isDirectory: true)

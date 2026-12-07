@@ -93,7 +93,7 @@ Co-learner has no API keys and no server. It runs the Claude Code and Codex comm
 You need:
 
 - macOS 14 or later (developed and tested on macOS 27; voice input needs macOS 26 or later) and the Command Line Tools (`xcode-select --install`). Xcode itself is not needed.
-- [Claude Code](https://github.com/anthropics/claude-code), the [Codex CLI](https://github.com/openai/codex), or both, installed and signed in.
+- [Claude Code](https://github.com/anthropics/claude-code), the [Codex CLI](https://github.com/openai/codex), or both, installed and signed in (the copies inside the Claude and ChatGPT desktop apps count; the app runs the newest it finds).
 
 ```bash
 git clone https://github.com/yifei-dai/colearner.git

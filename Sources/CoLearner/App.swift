@@ -213,6 +213,7 @@ struct SettingsView: View {
                     ForEach(ModelCatalog.model(.codex, model.codexModel)?.efforts ?? [], id: \.self) { Text($0).tag($0) }
                 }
                 Toggle("Fast mode", isOn: $model.codexFastMode)
+                LabeledContent("Codex", value: model.chat.codex.versionString)
                 LabeledContent("Sign-in expired?") {
                     Button("Sign In to ChatGPT…") { model.chat.startSignIn(.codex) }
                 }
