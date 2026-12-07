@@ -43,6 +43,11 @@ struct CoLearnerApp: App {
                 Button(model.thumbnailsHidden ? "Show Thumbnails" : "Hide Thumbnails") { model.toggleThumbnails() }
                     .keyboardShortcut("t", modifiers: [.command, .option])
                     .disabled(model.document == nil)
+                // Which of the buttons above the question box show (also a right-click on that row).
+                Button("Customize Chat Buttons…") {
+                    model.showPanel(.chat)
+                    DispatchQueue.main.async { model.chat.customizeButtons() }
+                }
                 Divider()
                 // Web tabs: the page's text size, kept per book.
                 Button("Zoom In") { model.zoomWeb(1) }.keyboardShortcut("=", modifiers: .command).disabled(model.web == nil)

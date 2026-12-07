@@ -225,6 +225,7 @@
       ab.hidden = false;
     } else ab.hidden = true;
     renderAttachments();
+    syncButtonsPop();
     fitAway();   // once the model buttons and Send are as they will be
   }
 
@@ -314,7 +315,9 @@
     let min = 0;
     if (!box.hidden && innerHeight >= 520) {
       const c = getComputedStyle(composer);
-      const rows = $("#note").getBoundingClientRect().bottom - $("#quick").getBoundingClientRect().top - box.getBoundingClientRect().height
+      // the chat box's first row on screen: the buttons, unless every one of them is hidden
+      const first = [$("#quick"), $("#areabox"), box].find((n) => !n.hidden);
+      const rows = $("#note").getBoundingClientRect().bottom - first.getBoundingClientRect().top - box.getBoundingClientRect().height
         + parseFloat(c.paddingTop) + parseFloat(c.paddingBottom) + parseFloat(c.borderTopWidth);
       const room = composer.getBoundingClientRect().bottom - log.getBoundingClientRect().top;
       min = Math.max(0, Math.min(innerHeight / 4, Math.floor(room - rows)));
@@ -352,7 +355,7 @@
   }
 
   // ---------- model menu and history (popovers) ----------
-  let pop = null; // {kind:'model', provider} | {kind:'history'}
+  let pop = null; // {kind:'model', provider} | {kind:'history'} | {kind:'buttons'}
   const popEl = document.createElement("div");
   popEl.className = "pop";
   popEl.hidden = true;
@@ -387,6 +390,63 @@
     if (text != null) n.textContent = text;
     return n;
   }
+
+  // ---------- which buttons show above the question box ----------
+  // Explain, Visualize, Select area and Screenshot (the chips' data-quick ids). Which of them show is the user's choice,
+  // like a toolbar's: a right-click on the row, or View › Customize Chat Buttons…, opens the chooser. The app keeps the
+  // choice (CL.setButtons); a hidden button's shortcut and menu command still work. With all four hidden the row is gone.
+  let hiddenQuick = new Set();
+  function quickChips() { return Array.from(document.querySelectorAll("#quick .chip[data-quick]")); }
+  function applyQuick() {
+    let shown = 0;
+    for (const c of quickChips()) {
+      c.hidden = hiddenQuick.has(c.dataset.quick);
+      if (!c.hidden) shown += 1;
+    }
+    $("#quick").hidden = !shown;
+  }
+  /// Above the row, or above the question box when the row is hidden.
+  function placeButtonsPop() { placePop($("#quick").hidden ? $("#inputwrap") : $("#quick"), false); }
+  function openButtonsPop() {
+    closePop();
+    pop = { kind: "buttons" };
+    popEl.textContent = "";
+    popEl.appendChild(el("div", "pop-title", "Buttons above the question box"));
+    for (const c of quickChips()) {
+      const id = c.dataset.quick;
+      const row = el("label", "chk");
+      const box = el("input");
+      box.type = "checkbox";
+      box.dataset.quick = id;
+      box.checked = !hiddenQuick.has(id);
+      box.onchange = () => {
+        if (box.checked) hiddenQuick.delete(id); else hiddenQuick.add(id);
+        applyQuick();
+        post({ type: "setQuickButton", button: id, visible: box.checked });
+        placeButtonsPop();   // the row got shorter or taller
+      };
+      row.append(box, el("span", "", c.textContent));
+      popEl.appendChild(row);
+    }
+    const foot = el("div", "pop-foot");
+    foot.appendChild(el("span", "", "Also in View › Customize Chat Buttons…"));
+    const done = el("button", "link", "Done");
+    done.onclick = closePop;
+    foot.appendChild(done);
+    popEl.appendChild(foot);
+    placeButtonsPop();
+  }
+  /// An open chooser follows the buttons: their names change with what goes with the question ("Explain this area").
+  function syncButtonsPop() {
+    if (!pop || pop.kind !== "buttons") return;
+    for (const box of popEl.querySelectorAll("input[data-quick]")) {
+      const c = quickChips().find((x) => x.dataset.quick === box.dataset.quick);
+      box.checked = !hiddenQuick.has(box.dataset.quick);
+      const name = box.nextSibling;
+      if (c && name && name.textContent !== c.textContent) name.textContent = c.textContent;
+    }
+  }
+  $("#quick").addEventListener("contextmenu", (e) => { e.preventDefault(); openButtonsPop(); });
 
   // ---------- search across saved chats ----------
   const searchLayer = $("#search-layer"), searchInput = $("#search-input"), searchResults = $("#search-results");
@@ -1017,7 +1077,7 @@
     for (let j = i - 1; j >= 0; j--) if (state.messages[j].role === "user") { q = state.messages[j]; break; }
     if (!q) return;
     if (q.areaThumb && !state.area) {
-      showNote({ text: "That question was about an area of the " + (isWeb() ? "page" : "slide") + ": select it again (✂︎ Select area), then press Ask again.", error: false });
+      showNote({ text: "That question was about an area of the " + (isWeb() ? "page" : "slide") + ": select it again (" + (hiddenQuick.has("area") ? "⇧⌘A" : "✂︎ Select area") + "), then press Ask again.", error: false });
       return;
     }
     if (preparing()) {
@@ -1139,6 +1199,14 @@
       signIn = s || {};
       refreshRetryRows();
     },
+    /// {hidden: ["area", …]}: the buttons above the question box the user chose not to show.
+    setButtons(b) {
+      hiddenQuick = new Set(b && Array.isArray(b.hidden) ? b.hidden.filter((id) => typeof id === "string") : []);
+      applyQuick();
+      syncButtonsPop();
+      if (pop && pop.kind === "buttons") placeButtonsPop();
+    },
+    customizeButtons: openButtonsPop,
     focusInput() {
       input.focus();
     },

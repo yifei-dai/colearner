@@ -108,6 +108,20 @@ final class ChatController: NSObject, WKNavigationDelegate {
         js("setConfig", ["claude": entry(.claude, model.claudeModel, model.claudeEffort), "codex": codex])
     }
 
+    // MARK: buttons above the question box
+
+    /// Which of the buttons above the question box the user chose not to show.
+    func pushButtons() {
+        js("setButtons", ["hidden": QuickButtons.hidden(UserDefaults.standard.stringArray(forKey: QuickButtons.defaultsKey))])
+    }
+
+    /// View › Customize Chat Buttons…: the chooser the row's right-click opens (the way back when every button is hidden).
+    func customizeButtons() {
+        if NSApp.isActive, let w = webView.window, !w.isKeyWindow { w.makeKeyAndOrderFront(nil) }
+        webView.window?.makeFirstResponder(webView)
+        js("customizeButtons", NSNull())
+    }
+
     /// Fresh model lists from both tools (also run at every launch). New models appear in the menu by themselves.
     func refreshModels() {
         let cat = ModelCatalog.shared
@@ -617,6 +631,7 @@ final class ChatController: NSObject, WKNavigationDelegate {
             searchResults = []
             showCurrent()
             pushConfig()
+            pushButtons()
             loadUsage()
             pushSignIn()
             voice.cancel()   // a reloaded page has lost where the words were going
@@ -646,6 +661,12 @@ final class ChatController: NSObject, WKNavigationDelegate {
             ModelCatalog.shared.setHidden(p, m, !show)
             model.ensureModelChoices()   // hiding the model in use switches to the first one shown
             pushConfig()
+        case "setQuickButton":
+            let d = UserDefaults.standard
+            guard let id = body["button"] as? String, let visible = body["visible"] as? Bool,
+                  let hidden = QuickButtons.changed(d.stringArray(forKey: QuickButtons.defaultsKey), id, visible: visible) else { return }
+            d.set(hidden, forKey: QuickButtons.defaultsKey)
+            pushButtons()
         case "jsError":
             NSLog("Co-learner chat page error: %@", body["message"] as? String ?? "?")
         case "refreshModels":
@@ -1425,5 +1446,26 @@ final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
         guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.lastPathComponent == "chat.html",
               let body = message.body as? [String: Any] else { return }
         MainActor.assumeIsolated { target?.handle(body) }
+    }
+}
+
+/// The buttons above the question box: Explain, Visualize, Select area, Screenshot (the chat page's `data-quick` ids, in
+/// the row's order). Which of them show is the user's choice, like a toolbar's; the hidden ones are kept in the settings.
+enum QuickButtons {
+    static let ids = ["explain", "visualize", "area", "attach"]
+    static let defaultsKey = "chatButtons.hidden"
+
+    /// The hidden buttons of a saved list, in the row's order (names the page doesn't have are dropped).
+    static func hidden(_ saved: [String]?) -> [String] {
+        let s = Set(saved ?? [])
+        return ids.filter(s.contains)
+    }
+
+    /// The list to save after one button is shown or hidden; nil for a button the page doesn't have.
+    static func changed(_ saved: [String]?, _ id: String, visible: Bool) -> [String]? {
+        guard ids.contains(id) else { return nil }
+        var s = Set(hidden(saved))
+        if visible { s.remove(id) } else { s.insert(id) }
+        return ids.filter(s.contains)
     }
 }

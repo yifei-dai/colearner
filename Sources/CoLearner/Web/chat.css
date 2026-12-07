@@ -114,6 +114,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #quick { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .chip { border: 1px solid var(--line); background: var(--bg); border-radius: 14px; padding: 2px 10px; font-size: 12px; }
 .chip:hover { border-color: var(--accent); color: var(--accent); }
+/* A switched-off button lets the pointer through to the row, so a right-click on it still opens the row's chooser
+   (which buttons show: chat.js, "which buttons show"). */
+.chip:disabled { pointer-events: none; }
 #inputwrap { border: 1px solid var(--line); border-radius: 10px; background: var(--bg); }
 #inputwrap:focus-within { border-color: var(--accent); }
 #input {
